@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install host dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Python syntax check
+        run: |
+          python -m py_compile \
+            micropython/blackbox/*.py \
+            server/*.py \
+            tools/*.py \
+            tests/test_blackbox_pipeline.py
+
+      - name: Frontend inline JS syntax check
+        run: |
+          python - <<'PY'
+          import os, re, subprocess, tempfile
+          html = open("web/blackbox.html", encoding="utf-8").read()
+          blocks = re.findall(r"<script(?:\s[^>]*)?>([\s\S]*?)</script>", html, flags=re.I)
+          with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
+              tf.write("\n".join(blocks))
+              path = tf.name
+          try:
+              subprocess.run(["node", "--check", path], check=True)
+          finally:
+              os.remove(path)
+          PY
+
+      - name: Shell script syntax check
+        run: bash -n scripts/*.sh
+
+      - name: Run pytest suite
+        run: python -m pytest -v tests/test_blackbox_pipeline.py

@@ -1,0 +1,2198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>UniKnect 黑匣子遥测台</title>
+  <style>
+    :root {
+      /* 明亮苹果风环境底色与液态玻璃材质变量 */
+      --bg-canvas: #eef3fa;
+      --glass-surface: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(248, 251, 255, 0.58) 100%);
+      --glass-surface-strong: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(250, 252, 255, 0.72) 100%);
+      --glass-recessed: rgba(255, 255, 255, 0.66);
+      --glass-ctrl: rgba(255, 255, 255, 0.72);
+      --glass-ctrl-hover: rgba(255, 255, 255, 0.94);
+
+      /* 光学折射边缘与环境柔和投影 */
+      --glass-border: rgba(255, 255, 255, 0.88);
+      --glass-hairline: rgba(15, 23, 42, 0.08);
+      --glass-shadow:
+        0 14px 38px -12px rgba(15, 23, 42, 0.10),
+        0 2px 8px -2px rgba(15, 23, 42, 0.05),
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+        inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+      --glass-ctrl-shadow:
+        0 2px 8px -2px rgba(15, 23, 42, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.95);
+
+      /* 高对比文字层级 (WCAG AA >= 4.5:1) */
+      --ink-primary: #0f172a;
+      --ink-secondary: #475569;
+      --ink-muted: #5b6b80;
+
+      /* Apple 系统功能语义色 */
+      --apple-blue: #0071e3;
+      --apple-blue-soft: rgba(0, 113, 227, 0.12);
+      --sig-live: #059669;
+      --sig-live-ink: #047857;
+      --sig-live-soft: rgba(16, 185, 129, 0.13);
+      --sig-backfill: #d97706;
+      --sig-backfill-ink: #b45309;
+      --sig-backfill-soft: rgba(245, 158, 11, 0.15);
+      --sig-offline: #e11d48;
+      --sig-offline-ink: #be123c;
+      --sig-offline-soft: rgba(225, 29, 72, 0.12);
+      --sig-tamper: #c026d3;
+      --sig-tamper-ink: #a21caf;
+
+      --radius-panel: 22px;
+      --radius-inner: 14px;
+      --radius-pill: 999px;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+      --mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      color-scheme: light;
+      background-color: var(--bg-canvas);
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--ink-primary);
+      background-color: var(--bg-canvas);
+      position: relative;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* 明亮柔和的液态环境光层，透过毛玻璃产生真实光学色彩折射 */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      background:
+        radial-gradient(62% 52% at 12% 8%, rgba(125, 211, 252, 0.42) 0%, rgba(186, 230, 253, 0.12) 48%, transparent 75%),
+        radial-gradient(54% 48% at 88% 12%, rgba(167, 243, 208, 0.34) 0%, rgba(209, 250, 229, 0.10) 50%, transparent 76%),
+        radial-gradient(58% 55% at 78% 82%, rgba(196, 181, 253, 0.24) 0%, transparent 72%),
+        radial-gradient(50% 48% at 18% 88%, rgba(253, 230, 138, 0.24) 0%, transparent 70%),
+        linear-gradient(180deg, #f6f9fe 0%, #eaf1fa 52%, #f1f5fb 100%);
+    }
+
+    .shell {
+      position: relative;
+      z-index: 1;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px 22px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* 统一线性 SVG 图标 */
+    .ico {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* 通用液态玻璃面板基底 */
+    .glass-panel {
+      position: relative;
+      background: var(--glass-surface);
+      -webkit-backdrop-filter: blur(26px) saturate(190%);
+      backdrop-filter: blur(26px) saturate(190%);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-panel);
+      box-shadow: var(--glass-shadow);
+    }
+
+    /* 镜面顶部弧光折射高光 */
+    .glass-panel::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.08) 22%, transparent 45%);
+    }
+
+    /* 顶部悬浮导航栏 */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 16px;
+      padding: 13px 18px;
+      background: var(--glass-surface-strong);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, #007aff, #38bdf8);
+      color: #ffffff;
+      box-shadow:
+        0 6px 16px -4px rgba(0, 113, 227, 0.42),
+        inset 0 1px 1px rgba(255, 255, 255, 0.55);
+      flex: none;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 12px;
+      border-radius: var(--radius-pill);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      background: rgba(255, 255, 255, 0.68);
+      color: var(--ink-secondary);
+      box-shadow: var(--glass-ctrl-shadow);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .state-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .state-ONLINE {
+      color: var(--sig-live-ink);
+      background: rgba(236, 253, 245, 0.85);
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .state-OFFLINE {
+      color: var(--sig-offline-ink);
+      background: rgba(255, 241, 242, 0.88);
+      border-color: rgba(225, 29, 72, 0.38);
+      animation: pulseOffline 1.6s ease-in-out infinite;
+    }
+
+    .state-DRAIN {
+      color: var(--sig-backfill-ink);
+      background: rgba(255, 251, 235, 0.9);
+      border-color: rgba(245, 158, 11, 0.42);
+      animation: pulseDrain 1.25s ease-in-out infinite;
+    }
+
+    .state-IDLE {
+      color: var(--ink-secondary);
+      background: rgba(248, 250, 252, 0.8);
+      border-color: rgba(148, 163, 184, 0.3);
+    }
+
+    @keyframes pulseOffline {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.28); }
+      50% { box-shadow: 0 0 0 6px rgba(225, 29, 72, 0); }
+    }
+
+    @keyframes pulseDrain {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.28); }
+      50% { box-shadow: 0 0 0 6px rgba(217, 119, 6, 0); }
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* 苹果液态玻璃胶囊按钮与下拉控件 */
+    select, button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      background: var(--glass-ctrl);
+      -webkit-backdrop-filter: blur(14px) saturate(160%);
+      backdrop-filter: blur(14px) saturate(160%);
+      color: var(--ink-primary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow:
+        0 2px 6px -1px rgba(15, 23, 42, 0.06),
+        0 0 0 1px rgba(15, 23, 42, 0.05),
+        inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      transition: background-color 0.2s var(--ease-apple), box-shadow 0.2s var(--ease-apple), transform 0.15s var(--ease-apple), border-color 0.2s var(--ease-apple);
+    }
+
+    select {
+      padding-right: 28px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+
+    button:hover:not(:disabled), select:hover {
+      background: var(--glass-ctrl-hover);
+      box-shadow:
+        0 6px 16px -4px rgba(15, 23, 42, 0.12),
+        0 0 0 1px rgba(0, 113, 227, 0.22),
+        inset 0 1px 0 rgba(255, 255, 255, 1);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.975);
+    }
+
+    button:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2.5px solid var(--apple-blue);
+      outline-offset: 2px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.btn-primary {
+      background: linear-gradient(180deg, #1b88ff 0%, #0071e3 100%);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+      box-shadow:
+        0 6px 18px -4px rgba(0, 113, 227, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    }
+    button.btn-primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, #2b92ff 0%, #0077ed 100%);
+      box-shadow:
+        0 10px 22px -5px rgba(0, 113, 227, 0.52),
+        inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    }
+
+    button.btn-live {
+      background: rgba(236, 253, 245, 0.85);
+      border-color: rgba(16, 185, 129, 0.32);
+      color: var(--sig-live-ink);
+    }
+    button.btn-live:hover:not(:disabled) {
+      background: rgba(209, 250, 229, 0.92);
+      border-color: rgba(16, 185, 129, 0.55);
+    }
+
+    button.btn-warn {
+      background: rgba(255, 251, 235, 0.88);
+      border-color: rgba(217, 119, 6, 0.32);
+      color: var(--sig-backfill-ink);
+    }
+    button.btn-warn:hover:not(:disabled) {
+      background: rgba(254, 243, 199, 0.94);
+      border-color: rgba(217, 119, 6, 0.55);
+    }
+
+    button.btn-danger {
+      background: rgba(255, 241, 242, 0.86);
+      border-color: rgba(225, 29, 72, 0.28);
+      color: var(--sig-offline-ink);
+    }
+    button.btn-danger:hover:not(:disabled) {
+      background: rgba(255, 228, 230, 0.95);
+      border-color: rgba(225, 29, 72, 0.52);
+    }
+
+    button.btn-ghost {
+      background: rgba(255, 255, 255, 0.45);
+      color: var(--ink-secondary);
+    }
+    button.btn-ghost:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.88);
+      color: var(--ink-primary);
+    }
+
+    /* Apple 分段控件（磨砂凹槽 + 悬浮纯白镜面滑块） */
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      background: rgba(15, 23, 42, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      border-radius: var(--radius-pill);
+      padding: 3px;
+      gap: 2px;
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    .seg-group button {
+      min-height: 29px;
+      padding: 0 11px;
+      font-size: 12.5px;
+      border: 1px solid transparent;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      color: var(--ink-secondary);
+      border-radius: var(--radius-pill);
+    }
+
+    .seg-group button:hover:not(:disabled) {
+      color: var(--ink-primary);
+      background: rgba(255, 255, 255, 0.42);
+      box-shadow: none;
+    }
+
+    .seg-group button.active-tab {
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(255, 255, 255, 1);
+      color: var(--apple-blue);
+      font-weight: 600;
+      box-shadow:
+        0 2px 8px -1px rgba(15, 23, 42, 0.12),
+        0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+
+    /* 网络告警条 */
+    .net-alert {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 16px;
+      border-radius: 16px;
+      border: 1px solid rgba(225, 29, 72, 0.35);
+      background: rgba(255, 241, 242, 0.84);
+      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(18px);
+      color: var(--sig-offline-ink);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px -8px rgba(225, 29, 72, 0.18);
+    }
+    .net-alert.show { display: flex; }
+
+    /* 控制带 */
+    .control-deck {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 13px 18px;
+    }
+
+    .deck-section {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .deck-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      padding-right: 4px;
+    }
+
+    .deck-divider {
+      width: 1px;
+      height: 20px;
+      background: var(--glass-hairline);
+      margin: 0 4px;
+    }
+
+    .status-brief {
+      width: 100%;
+      position: relative;
+      z-index: 1;
+      padding-top: 10px;
+      border-top: 1px solid var(--glass-hairline);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 一体化液态玻璃指标带 */
+    .telemetry-strip {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      overflow: hidden;
+    }
+
+    .metric-cell {
+      position: relative;
+      z-index: 1;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-right: 1px solid var(--glass-hairline);
+    }
+    .metric-cell:last-child { border-right: none; }
+
+    .metric-cell::after {
+      content: "";
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      bottom: 0;
+      height: 2.5px;
+      border-radius: 99px 99px 0 0;
+      background: transparent;
+    }
+    .metric-cell.accent-live::after { background: rgba(16, 185, 129, 0.55); }
+    .metric-cell.accent-backfill::after { background: rgba(245, 158, 11, 0.55); }
+    .metric-cell.accent-telemetry::after { background: rgba(0, 113, 227, 0.5); }
+
+    .metric-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .metric-value {
+      font-family: var(--mono);
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .metric-split {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+
+    .metric-foot {
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .c-live { color: var(--sig-live-ink); }
+    .c-backfill { color: var(--sig-backfill-ink); }
+    .c-offline { color: var(--sig-offline-ink); }
+    .c-telemetry { color: var(--apple-blue); }
+    .c-tamper { color: var(--sig-tamper-ink); }
+
+    /* 主工作区 */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .panel {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .panel > * {
+      position: relative;
+      z-index: 1;
+    }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 12px;
+      margin-bottom: 14px;
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--ink-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-title .ico { color: var(--apple-blue); }
+
+    .panel-meta {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* 主角视口：明亮冰透玻璃示波面 */
+    .scope-stage {
+      position: relative;
+      width: 100%;
+      height: 380px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(246, 250, 255, 0.72) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      box-shadow:
+        inset 0 1px 4px rgba(15, 23, 42, 0.05),
+        0 1px 2px rgba(15, 23, 42, 0.04);
+      border-radius: var(--radius-inner);
+      overflow: hidden;
+    }
+
+    canvas#mainChart {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(255, 255, 255, 0.90);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      backdrop-filter: blur(20px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, 0.96);
+      border-radius: 12px;
+      padding: 10px 13px;
+      font-size: 12px;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-primary);
+      display: none;
+      z-index: 10;
+      box-shadow:
+        0 14px 32px -6px rgba(15, 23, 42, 0.16),
+        0 0 0 1px rgba(15, 23, 42, 0.06);
+      min-width: 215px;
+      line-height: 1.55;
+    }
+
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 18px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+    }
+
+    .leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .swatch-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--sig-live);
+    }
+
+    .swatch-diamond {
+      width: 9px;
+      height: 9px;
+      transform: rotate(45deg);
+      background: var(--sig-backfill);
+    }
+
+    .swatch-gap {
+      width: 14px;
+      height: 10px;
+      border-radius: 2px;
+      background: repeating-linear-gradient(45deg, rgba(225, 29, 72, 0.25), rgba(225, 29, 72, 0.25) 3px, transparent 3px, transparent 6px);
+      border: 1px dashed var(--sig-offline);
+    }
+
+    .axis-note {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    /* 序列号矩阵 */
+    .seq-section {
+      margin-top: 14px;
+      padding-top: 13px;
+      border-top: 1px solid var(--glass-hairline);
+    }
+
+    .seq-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .seq-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .seq-matrix {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-height: 112px;
+      overflow-y: auto;
+      padding: 2px 0;
+    }
+
+    .seq-tile {
+      min-width: 34px;
+      height: 25px;
+      padding: 0 7px;
+      border-radius: 7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .seq-live { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.34); color: var(--sig-live-ink); }
+    .seq-backfill { background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(217, 119, 6, 0.42); color: var(--sig-backfill-ink); }
+    .seq-missing { background: rgba(225, 29, 72, 0.10); border: 1px dashed rgba(225, 29, 72, 0.55); color: var(--sig-offline-ink); }
+    .seq-tamper { background: rgba(192, 38, 211, 0.14); border: 1px solid rgba(192, 38, 211, 0.48); color: var(--sig-tamper-ink); }
+
+    /* 右侧事件审计流 */
+    .event-list {
+      flex: 1;
+      max-height: 515px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+
+    .event-item {
+      background: var(--glass-recessed);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-left: 3px solid var(--apple-blue);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      color: var(--ink-primary);
+      word-break: break-word;
+      box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+    }
+
+    .event-item.kind-OFFLINE, .event-item.kind-TAMPER { border-left-color: var(--sig-offline); }
+    .event-item.kind-BACKFILL, .event-item.kind-DRAIN { border-left-color: var(--sig-backfill); }
+    .event-item.kind-ONLINE { border-left-color: var(--sig-live); }
+
+    .event-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-secondary);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    /* 底部双栏 */
+    .lower-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    textarea.csv-input {
+      width: 100%;
+      height: 158px;
+      background: rgba(255, 255, 255, 0.74);
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      border-radius: var(--radius-inner);
+      color: var(--ink-primary);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      padding: 11px 13px;
+      resize: vertical;
+      box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    textarea.csv-input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .audit-result {
+      margin-top: 10px;
+      padding: 11px 14px;
+      border-radius: var(--radius-inner);
+      font-size: 12.5px;
+      background: rgba(255, 255, 255, 0.65);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      white-space: pre-wrap;
+      line-height: 1.55;
+      color: var(--ink-secondary);
+    }
+
+    .audit-VERIFIED { border-color: rgba(16, 185, 129, 0.42); background: rgba(236, 253, 245, 0.85); color: var(--sig-live-ink); }
+    .audit-WARN { border-color: rgba(217, 119, 6, 0.42); background: rgba(255, 251, 235, 0.88); color: var(--sig-backfill-ink); }
+    .audit-TAMPERED { border-color: rgba(225, 29, 72, 0.42); background: rgba(255, 241, 242, 0.88); color: var(--sig-offline-ink); }
+
+    .gnss-box {
+      height: 236px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 249, 255, 0.72) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.94);
+      box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05);
+      border-radius: var(--radius-inner);
+      position: relative;
+      overflow: hidden;
+    }
+
+    canvas#gnssChart { width: 100%; height: 100%; display: block; }
+
+    .gnss-note {
+      margin: 10px 0 0;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .gnss-note code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.06);
+      color: var(--ink-primary);
+    }
+
+    .temp-scale {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+
+    .temp-bar {
+      width: 68px;
+      height: 7px;
+      border-radius: var(--radius-pill);
+      background: linear-gradient(90deg, hsl(212, 85%, 48%), hsl(140, 72%, 40%), hsl(34, 90%, 48%), hsl(352, 82%, 48%));
+    }
+
+    /* 云端明细表 */
+    .table-wrap {
+      max-height: 296px;
+      overflow: auto;
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-radius: var(--radius-inner);
+      background: rgba(255, 255, 255, 0.72);
+      box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    th, td {
+      padding: 9px 12px;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+      text-align: left;
+      white-space: nowrap;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: rgba(244, 248, 253, 0.94);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      color: var(--ink-secondary);
+      font-weight: 600;
+      font-size: 12px;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.09);
+    }
+
+    tbody tr:hover {
+      background: rgba(0, 113, 227, 0.045);
+    }
+
+    .badge-mini {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .b-live { background: rgba(16, 185, 129, 0.14); color: var(--sig-live-ink); }
+    .b-backfill { background: rgba(245, 158, 11, 0.17); color: var(--sig-backfill-ink); }
+    .b-ok { background: rgba(16, 185, 129, 0.14); color: var(--sig-live-ink); }
+    .b-bad { background: rgba(225, 29, 72, 0.14); color: var(--sig-offline-ink); }
+
+    /* Apple 浮窗液态玻璃 Toast */
+    .toast-bar {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 999;
+      max-width: min(380px, calc(100vw - 44px));
+      padding: 11px 16px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      background: rgba(255, 255, 255, 0.88);
+      -webkit-backdrop-filter: blur(22px) saturate(190%);
+      backdrop-filter: blur(22px) saturate(190%);
+      color: var(--ink-primary);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow:
+        0 16px 38px -8px rgba(15, 23, 42, 0.18),
+        0 0 0 1px rgba(15, 23, 42, 0.06);
+      opacity: 0;
+      transform: translateY(10px) scale(0.98);
+      pointer-events: none;
+      transition: opacity 0.22s var(--ease-apple), transform 0.22s var(--ease-apple);
+    }
+    .toast-bar.show { opacity: 1; transform: translateY(0) scale(1); }
+    .toast-bar.toast-error { border-color: rgba(225, 29, 72, 0.35); color: var(--sig-offline-ink); }
+    .toast-bar.toast-warn { border-color: rgba(217, 119, 6, 0.38); color: var(--sig-backfill-ink); }
+    .toast-bar.toast-ok { border-color: rgba(16, 185, 129, 0.35); color: var(--sig-live-ink); }
+
+    /* 响应式断点 */
+    @media (max-width: 1120px) {
+      .telemetry-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .metric-cell { border-bottom: 1px solid var(--glass-hairline); }
+      .workspace-grid { grid-template-columns: 1fr; }
+      .event-list { max-height: 280px; }
+      .lower-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 640px) {
+      .shell { padding: 12px 12px 30px; gap: 12px; }
+      .glass-panel { border-radius: 18px; }
+      .topbar { padding: 12px 14px; }
+      .panel { padding: 14px; }
+      .brand-title { font-size: 16px; }
+      .telemetry-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metric-cell { padding: 12px 14px; }
+      .metric-value { font-size: 19px; }
+      .scope-stage { height: 290px; }
+      .axis-note { margin-left: 0; width: 100%; }
+      .deck-divider { display: none; }
+      select, button { min-height: 36px; padding: 0 11px; font-size: 12.5px; }
+    }
+
+    /* 遵守系统减少透明度与减少动态效果偏好 */
+    @media (prefers-reduced-transparency: reduce) {
+      .glass-panel, .topbar, select, button, .tooltip, .toast-bar {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+        background: #ffffff !important;
+      }
+      button.btn-primary {
+        background: #0071e3 !important;
+        color: #ffffff !important;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
+  <div class="shell">
+    <!-- 顶部液态玻璃导航栏 -->
+    <header class="topbar glass-panel">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="ico" style="width:20px;height:20px;" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+            <path d="M7 13h2.5l2-4.5 2.5 7 1.5-2.5H17"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">UniKnect 黑匣子遥测台</h1>
+          <span id="statePill" class="state-pill state-IDLE" aria-live="polite">
+            <span class="state-dot" aria-hidden="true"></span>
+            <span id="stateText">IDLE</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <select id="devSelect" aria-label="选择监测设备"></select>
+        <button id="btnPausePoll" class="btn-ghost" type="button" onclick="togglePausePoll()" title="暂停或恢复界面自动刷新">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+          <span id="pauseLabel">暂停刷新</span>
+        </button>
+        <button id="btnExportCsv" type="button">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          <span>导出 CSV</span>
+        </button>
+        <button id="btnClear" class="btn-danger" type="button">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
+          <span>清空记录</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="netAlert" class="net-alert" role="alert">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+      <span id="netAlertText">与后端通信异常，正在自动重试</span>
+    </div>
+
+    <!-- 演示与实机控制条 -->
+    <section class="control-deck glass-panel" aria-label="演示与设备控制">
+      <div class="deck-section">
+        <span class="deck-label">本地演示</span>
+        <button class="btn-primary" type="button" onclick="demoAction('play_drama')">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <span>播放完整演示</span>
+        </button>
+        <button class="btn-live" type="button" onclick="demoAction('start_manual')">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polygon points="10 8 16 12 10 16 10 8"></polygon></svg>
+          <span>启动手动模式</span>
+        </button>
+        <button class="btn-danger" type="button" onclick="demoAction('unplug_antenna')">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path><path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
+          <span>模拟拔天线</span>
+        </button>
+        <button class="btn-warn" type="button" onclick="demoAction('plug_antenna')">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
+          <span>模拟插回天线</span>
+        </button>
+        <button class="btn-ghost" type="button" onclick="demoAction('stop')">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"></rect></svg>
+          <span>停止</span>
+        </button>
+      </div>
+
+      <div class="deck-section">
+        <span class="deck-divider" aria-hidden="true"></span>
+        <span class="deck-label">实机远程指令</span>
+        <button type="button" onclick="sendRemoteCmd('sim_offline', true)" title="通过 MQTT 向实机发送模拟断网指令">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+          <span>下发断网</span>
+        </button>
+        <button type="button" onclick="sendRemoteCmd('sim_offline', false)" title="通过 MQTT 恢复实机联网">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          <span>恢复联网</span>
+        </button>
+      </div>
+
+      <div class="status-brief">
+        <span id="demoStatusText">点击「播放完整演示」体验断网补传，或直接接入 4G 开发板实时观测</span>
+        <span id="silenceBadge">距上次入库 0.0s</span>
+      </div>
+    </section>
+
+    <!-- 一体化液态玻璃指标读数带 -->
+    <section class="telemetry-strip glass-panel" aria-label="核心遥测指标">
+      <div class="metric-cell accent-live">
+        <div class="metric-name"><span>已入库记录</span><span class="metric-split">实时 / 补传</span></div>
+        <div class="metric-value">
+          <span id="kTotal">0</span>
+          <span class="metric-split"><span class="c-live" id="kLive">0</span> / <span class="c-backfill" id="kBackfill">0</span></span>
+        </div>
+        <div class="metric-foot">去重丢弃 <span id="kDup">0</span> 条</div>
+      </div>
+
+      <div class="metric-cell accent-backfill">
+        <div class="metric-name"><span>本地存储与积压</span></div>
+        <div class="metric-value">
+          <span id="kMedia">SD</span>
+          <span class="metric-split c-backfill" id="kUnacked">0 待传</span>
+        </div>
+        <div class="metric-foot">已确认 #<span id="kAcked">0</span> | 环形溢出 <span id="kOverrun">0</span></div>
+      </div>
+
+      <div class="metric-cell accent-telemetry">
+        <div class="metric-name"><span>SHA-256 哈希链</span></div>
+        <div class="metric-value" id="kChainStatus">EMPTY</div>
+        <div class="metric-foot" id="kChainSub">等待首条记录入库</div>
+      </div>
+
+      <div class="metric-cell">
+        <div class="metric-name"><span>平均补传延迟</span></div>
+        <div class="metric-value"><span id="kDelay">0.0</span><span class="metric-split">秒</span></div>
+        <div class="metric-foot">RTC <span id="kClock">--</span> | MQTT <span id="kMqtt">--</span></div>
+      </div>
+
+      <div class="metric-cell">
+        <div class="metric-name"><span>最新环境读数</span></div>
+        <div class="metric-value" id="kTemp">--°C</div>
+        <div class="metric-foot">湿度 <span id="kHumi">--</span>% | RSRP <span id="kRsrp">--</span> dBm</div>
+      </div>
+    </section>
+
+    <!-- 主工作区：明亮示波曲线 + 实时事件流 -->
+    <main class="workspace-grid">
+      <section class="panel glass-panel" aria-label="时序遥测曲线">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            <span>时序遥测曲线</span>
+          </h2>
+          <div class="toolbar">
+            <div class="seg-group" role="group" aria-label="选择监测指标">
+              <button class="metric-btn active-tab" type="button" data-metric="temp">温度</button>
+              <button class="metric-btn" type="button" data-metric="humi">湿度</button>
+              <button class="metric-btn" type="button" data-metric="lux_v">光照</button>
+              <button class="metric-btn" type="button" data-metric="g_delta">震动</button>
+              <button class="metric-btn" type="button" data-metric="rsrp">RSRP</button>
+            </div>
+            <div class="seg-group" role="group" aria-label="切换横轴时间依据">
+              <button id="axisCapBtn" class="active-tab" type="button" onclick="setAxis('captured_at')">采集时间</button>
+              <button id="axisRecvBtn" type="button" onclick="setAxis('received_at')">接收时间（对比）</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="scope-stage">
+          <canvas id="mainChart"></canvas>
+          <div id="chartTooltip" class="tooltip"></div>
+        </div>
+
+        <div class="legend-bar">
+          <span class="leg-item"><span class="swatch-dot" aria-hidden="true"></span>在线实时 (live)</span>
+          <span class="leg-item"><span class="swatch-diamond" aria-hidden="true"></span>断网补传 (backfill)</span>
+          <span class="leg-item"><span class="swatch-gap" aria-hidden="true"></span>断网空洞 (OFFLINE GAP)</span>
+          <span class="axis-note" id="axisHint">按采集时间排列，补传点回到断网时的原始位置</span>
+        </div>
+
+        <div class="seq-section">
+          <div class="seq-head">
+            <span class="seq-title">序列号连续性矩阵</span>
+            <span id="seqSummary" class="panel-meta">0 条</span>
+          </div>
+          <div id="seqMatrix" class="seq-matrix"></div>
+        </div>
+      </section>
+
+      <aside class="panel glass-panel" aria-label="状态切换与审计日志">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+            <span>状态与补传日志</span>
+          </h2>
+          <span class="panel-meta" id="eventCount">0 条</span>
+        </div>
+        <div id="eventList" class="event-list"></div>
+      </aside>
+    </main>
+
+    <!-- 底部双栏：本地 CSV 验真 + GNSS 轨迹 -->
+    <section class="lower-grid">
+      <div class="panel glass-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+            <span>本地 CSV 验真</span>
+          </h2>
+          <div class="toolbar">
+            <input type="file" id="csvFileInput" accept=".csv,.txt" style="display:none;" />
+            <button type="button" onclick="document.getElementById('csvFileInput').click()">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>读取文件</span>
+            </button>
+            <button type="button" onclick="loadDemoTfCsv()">载入当前数据</button>
+            <button class="btn-warn" type="button" onclick="tamperCsvTest()">篡改一行测试</button>
+            <button class="btn-primary" type="button" onclick="verifyCsvNow()">校验哈希</button>
+          </div>
+        </div>
+        <textarea id="csvTextarea" class="csv-input" aria-label="黑匣子 CSV 内容" placeholder="点击「读取文件」导入 TF 卡中的 bb_0001.csv，或点击「载入当前数据」后直接校验"></textarea>
+        <div id="auditResult" class="audit-result">等待导入 CSV，系统将逐行重算 SHA-256 哈希并与云端记录对账</div>
+      </div>
+
+      <div class="panel glass-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"></polygon><line x1="9" y1="3" x2="9" y2="18"></line><line x1="15" y1="6" x2="15" y2="21"></line></svg>
+            <span>GNSS 轨迹与温度</span>
+          </h2>
+          <span id="gnssBadge" class="panel-meta">未收到坐标</span>
+        </div>
+        <div class="gnss-box">
+          <canvas id="gnssChart"></canvas>
+        </div>
+        <div class="gnss-note">
+          <span>开启 <code>ENABLE_GNSS=True</code> 或播放演示时绘制轨迹，橙环表示断网补传点</span>
+          <span class="temp-scale"><span>冷</span><span class="temp-bar" aria-hidden="true"></span><span>热</span></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 云端入库明细表 -->
+    <section class="panel glass-panel" aria-label="云端入库明细">
+      <div class="panel-head">
+        <h2 class="panel-title">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+          <span>云端入库记录</span>
+        </h2>
+        <span class="panel-meta">展示最近 60 条（含采集时间、补传延迟与链式哈希）</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>序号</th>
+              <th>类型</th>
+              <th>采集时间 (UTC)</th>
+              <th>延迟</th>
+              <th>温度 °C</th>
+              <th>湿度 %</th>
+              <th>光照 V</th>
+              <th>震动 Δg</th>
+              <th>RSRP</th>
+              <th>prev_hash</th>
+              <th>hash</th>
+              <th>校验</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div id="toastBar" class="toast-bar" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    const state = {
+      selectedDev: "",
+      metric: "temp",
+      axis: "captured_at",
+      displayState: "IDLE",
+      lastData: null,
+      renderedPoints: [],
+      hoverPoint: null,
+      pollSeq: 0,
+      pollController: null,
+      pollFailures: 0,
+      pollPaused: false,
+      busyAction: false,
+      toastTimer: null,
+    };
+
+    const METRIC_META = {
+      temp: { label: "温度", unit: "°C", decimals: 2 },
+      humi: { label: "湿度", unit: "%", decimals: 1 },
+      lux_v: { label: "光照电压", unit: "V", decimals: 2 },
+      g_delta: { label: "震动增量 Δg", unit: "m/s²", decimals: 2 },
+      rsrp: { label: "LTE RSRP", unit: "dBm", decimals: 0 },
+    };
+
+    const SAFE_EVENT_KINDS = new Set([
+      "ONLINE", "OFFLINE", "DRAIN", "BACKFILL", "TAMPER", "STATE", "CMD", "DEMO", "DUPLICATE",
+    ]);
+
+    function getApiBase() {
+      let p = window.location.pathname || "/";
+      if (!p.endsWith("/")) {
+        const last = p.slice(p.lastIndexOf("/") + 1);
+        p = last.includes(".") ? p.slice(0, p.lastIndexOf("/") + 1) : p + "/";
+      }
+      return window.location.origin + p;
+    }
+
+    function apiUrl(relPath) {
+      return getApiBase() + String(relPath || "").replace(/^\/+/, "");
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeFixed(val, digits) {
+      const n = Number(val);
+      return Number.isFinite(n) ? n.toFixed(digits) : "--";
+    }
+
+    function showToast(msg, level = "ok") {
+      const el = document.getElementById("toastBar");
+      if (!el) return;
+      el.textContent = String(msg);
+      el.className = "toast-bar show toast-" + level;
+      if (state.toastTimer) clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => {
+        el.classList.remove("show");
+      }, 3200);
+    }
+
+    function togglePausePoll() {
+      state.pollPaused = !state.pollPaused;
+      const btn = document.getElementById("btnPausePoll");
+      const label = document.getElementById("pauseLabel");
+      btn.classList.toggle("btn-warn", state.pollPaused);
+      btn.classList.toggle("btn-ghost", !state.pollPaused);
+      label.textContent = state.pollPaused ? "恢复刷新" : "暂停刷新";
+      showToast(state.pollPaused ? "已暂停自动刷新，画面保持定格" : "已恢复实时刷新", state.pollPaused ? "warn" : "ok");
+      if (!state.pollPaused) pollState(true);
+    }
+
+    document.querySelectorAll(".metric-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".metric-btn").forEach((b) => b.classList.remove("active-tab"));
+        btn.classList.add("active-tab");
+        state.metric = btn.dataset.metric;
+        state.hoverPoint = null;
+        tooltip.style.display = "none";
+        if (state.lastData) drawMainChart(state.lastData, state.displayState);
+      });
+    });
+
+    document.getElementById("devSelect").addEventListener("change", (e) => {
+      state.selectedDev = e.target.value;
+      state.hoverPoint = null;
+      tooltip.style.display = "none";
+      pollState(true);
+    });
+
+    document.getElementById("btnExportCsv").addEventListener("click", () => {
+      const dev = state.selectedDev || (state.lastData && state.lastData.active_device) || "";
+      window.location.href = apiUrl(`api/export.csv${dev ? "?dev=" + encodeURIComponent(dev) : ""}`);
+    });
+
+    document.getElementById("btnClear").addEventListener("click", async () => {
+      const dev = state.selectedDev || (state.lastData && state.lastData.active_device) || "";
+      const targetLabel = dev || "全部设备";
+      if (!window.confirm(`确认清空「${targetLabel}」的云端记录？此操作不可撤销。`)) return;
+      try {
+        const res = await fetch(apiUrl("api/clear"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dev }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        showToast(`已清空 ${targetLabel} 的云端记录`, "warn");
+        pollState(true);
+      } catch (e) {
+        showToast("清空失败：" + e.message, "error");
+      }
+    });
+
+    document.getElementById("csvFileInput").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const txt = await f.text();
+        document.getElementById("csvTextarea").value = txt;
+        await verifyCsvNow();
+      } catch (err) {
+        showToast("读取文件失败：" + err.message, "error");
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    function setAxis(axis) {
+      state.axis = axis;
+      document.getElementById("axisCapBtn").classList.toggle("active-tab", axis === "captured_at");
+      document.getElementById("axisRecvBtn").classList.toggle("active-tab", axis === "received_at");
+      document.getElementById("axisHint").textContent =
+        axis === "captured_at"
+          ? "按采集时间排列，补传点回到断网时的原始位置"
+          : "按服务器接收时间排列，补传点会集中挤在复连时刻";
+      state.hoverPoint = null;
+      tooltip.style.display = "none";
+      pollState(true);
+    }
+
+    async function demoAction(action) {
+      if (state.busyAction) return;
+      state.busyAction = true;
+      try {
+        const res = await fetch(apiUrl("api/demo/action"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || j.ok === false) {
+          throw new Error(j.error || `HTTP ${res.status}`);
+        }
+        if (action === "play_drama" || action === "start_manual") {
+          state.selectedDev = "bb_demo";
+          if (state.pollPaused) togglePausePoll();
+        }
+        const actionLabels = {
+          play_drama: "已开始完整演示",
+          start_manual: "已启动手动演示模式",
+          unplug_antenna: "已切换至模拟断网，本地继续写盘",
+          plug_antenna: "已模拟恢复联网，开始限速补传",
+          stop: "已停止演示",
+        };
+        if (actionLabels[action]) showToast(actionLabels[action], action === "unplug_antenna" ? "warn" : "ok");
+        pollState(true);
+        return j;
+      } catch (e) {
+        showToast("指令执行失败：" + e.message, "error");
+      } finally {
+        state.busyAction = false;
+      }
+    }
+
+    async function sendRemoteCmd(cmd, enable) {
+      if (state.busyAction) return;
+      state.busyAction = true;
+      const dev = state.selectedDev && state.selectedDev !== "bb_demo" ? state.selectedDev : "bb_01";
+      try {
+        const res = await fetch(apiUrl("api/demo/action"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "remote_cmd", dev, payload: { cmd, enable } }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.ok) {
+          showToast("下发失败：" + (j.error || `HTTP ${res.status}`), "error");
+        } else {
+          state.selectedDev = dev;
+          if (state.pollPaused) togglePausePoll();
+          showToast(
+            `已向实机 ${dev} 下发「${enable ? "模拟断网" : "恢复联网"}」，等待设备回执…`,
+            enable ? "warn" : "ok"
+          );
+          pollState(true);
+          setTimeout(() => pollState(true), 1200);
+        }
+      } catch (e) {
+        showToast("下发异常：" + e.message, "error");
+      } finally {
+        state.busyAction = false;
+      }
+    }
+
+    async function loadDemoTfCsv() {
+      const dev = state.selectedDev || (state.lastData && state.lastData.active_device) || "bb_demo";
+      try {
+        let csvText = "";
+        if (dev === "bb_demo") {
+          const res = await fetch(apiUrl("api/demo/tf_csv"));
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const j = await res.json();
+          csvText = j.csv || "";
+        } else {
+          const res = await fetch(apiUrl(`api/export.csv?dev=${encodeURIComponent(dev)}`));
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          csvText = await res.text();
+        }
+        document.getElementById("csvTextarea").value = csvText;
+        await verifyCsvNow();
+      } catch (e) {
+        showToast("载入数据失败：" + e.message, "error");
+      }
+    }
+
+    function tamperCsvTest() {
+      const el = document.getElementById("csvTextarea");
+      const lines = el.value.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim().split("\n").filter(Boolean);
+      if (lines.length < 2) {
+        showToast("请先点击「载入当前数据」或读取本地 CSV 文件", "warn");
+        return;
+      }
+      const targetIdx = Math.min(lines.length - 1, Math.max(1, Math.floor(lines.length / 2)));
+      const cols = lines[targetIdx].split(",");
+      if (cols.length >= 19) {
+        cols[6] = "99.99";
+        lines[targetIdx] = cols.join(",");
+        el.value = lines.join("\n") + "\n";
+        verifyCsvNow();
+      } else {
+        showToast("目标行不是标准 19 列黑匣子 CSV", "warn");
+      }
+    }
+
+    async function verifyCsvNow() {
+      const csv = document.getElementById("csvTextarea").value;
+      const box = document.getElementById("auditResult");
+      if (!csv.trim()) {
+        box.className = "audit-result";
+        box.textContent = "文本框为空，请先载入或粘贴 CSV 内容";
+        return;
+      }
+      try {
+        const res = await fetch(apiUrl("api/verify_csv"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ csv }),
+        });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(r.error || `HTTP ${res.status}`);
+        const cls =
+          r.status === "VERIFIED"
+            ? "audit-VERIFIED"
+            : r.status === "TAMPERED"
+            ? "audit-TAMPERED"
+            : r.status === "WARN"
+            ? "audit-WARN"
+            : "";
+        box.className = "audit-result " + cls;
+        const lines = [];
+        lines.push(`核验结论: ${r.status || "UNKNOWN"} | 设备: ${r.device_id || "-"} | 通过行数: ${r.valid_rows ?? 0}/${r.total_rows ?? 0}`);
+        if (r.tampered_rows && r.tampered_rows.length) {
+          r.tampered_rows.slice(0, 4).forEach((t) => {
+            lines.push(`[篡改] 第 ${t.line} 行 seq=#${t.seq} (temp=${t.temp}) 期望=${t.expected_hash} 实际=${t.actual_hash}`);
+          });
+        }
+        if (r.broken_links && r.broken_links.length) {
+          lines.push(`[断链] 共 ${r.broken_links.length} 处 (${r.broken_links.map((b) => "seq#" + b.seq).join(", ")})`);
+        }
+        if (r.parse_errors && r.parse_errors.length) {
+          lines.push(
+            `[格式异常] ${r.parse_errors.length} 行 (${r.parse_errors.slice(0, 3).map((e) => `L${e.line}:${e.reason}`).join(", ")})`
+          );
+        }
+        if (r.cloud_reconcile) {
+          const c = r.cloud_reconcile;
+          lines.push(
+            `云端对账: 一致 ${c.matched_cloud} 条 | 仅本地待补传 ${c.only_in_local_csv.length} 条 | 仅云端 ${c.only_in_cloud.length} 条 | 哈希冲突 ${c.hash_mismatches.length} 条`
+          );
+        }
+        box.textContent = lines.join("\n");
+      } catch (e) {
+        box.className = "audit-result audit-TAMPERED";
+        box.textContent = "校验请求失败：" + e.message;
+      }
+    }
+
+    function fmtClock(ts) {
+      const n = Number(ts);
+      if (!Number.isFinite(n) || n <= 0) return "--:--:--";
+      const d = new Date(n * 1000);
+      return d.toTimeString().slice(0, 8);
+    }
+
+    function updateDeviceSelector(data) {
+      const sel = document.getElementById("devSelect");
+      const devs = new Set((data.devices || []).map((d) => d.device_id));
+      if (data.active_device) devs.add(data.active_device);
+      const list = Array.from(devs);
+      const prev = state.selectedDev || data.active_device;
+      sel.innerHTML = "";
+      list.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d === "bb_demo" ? `${d} (演示)` : `${d} (实机)`;
+        if (d === prev) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      if (!state.selectedDev && data.active_device) state.selectedDev = data.active_device;
+    }
+
+    function renderAll(data) {
+      state.lastData = data;
+      updateDeviceSelector(data);
+
+      const meta = data.meta || {};
+      const demo = data.demo || {};
+      const isDemoDevice = data.active_device === demo.device_id;
+
+      let displayState = meta.last_state || "IDLE";
+      if (isDemoDevice && (demo.running || demo.state !== "IDLE")) {
+        displayState = demo.state;
+      } else if ((displayState === "ONLINE" || displayState === "DRAIN") && Number(data.silence_s) >= 14) {
+        displayState = "OFFLINE";
+      }
+      state.displayState = displayState;
+
+      const pill = document.getElementById("statePill");
+      pill.className = "state-pill state-" + (["ONLINE", "OFFLINE", "DRAIN"].includes(displayState) ? displayState : "IDLE");
+      document.getElementById("stateText").textContent = displayState;
+
+      if (isDemoDevice && demo.phase_label) {
+        document.getElementById("demoStatusText").textContent =
+          `${demo.phase_label}（本地已写 #${demo.local_next_seq}，待传 ${demo.local_unacked} 条，占用 ${demo.local_bytes} B）`;
+      } else {
+        const mqttInfo = data.mqtt || {};
+        document.getElementById("demoStatusText").textContent =
+          `设备 ${data.active_device || "-"} | MQTT ${mqttInfo.status || "--"} | 订阅 ${mqttInfo.topic_prefix || "uniknect/blackbox"}/+/telemetry`;
+      }
+
+      const stats = data.stats || {};
+      document.getElementById("kTotal").textContent = stats.total ?? 0;
+      document.getElementById("kLive").textContent = stats.live ?? 0;
+      document.getElementById("kBackfill").textContent = stats.backfill ?? 0;
+      document.getElementById("kDup").textContent = stats.duplicates ?? 0;
+
+      const unackedShow = isDemoDevice ? (demo.local_unacked ?? 0) : (meta.unacked ?? 0);
+      const ackedShow = isDemoDevice ? (demo.local_acked_seq ?? 0) : (meta.acked_seq ?? 0);
+      document.getElementById("kMedia").textContent = meta.media || "SD";
+      document.getElementById("kUnacked").textContent = `${unackedShow} 待传`;
+      document.getElementById("kAcked").textContent = ackedShow;
+      document.getElementById("kOverrun").textContent = stats.overrun ?? 0;
+
+      const ch = data.chain || {};
+      const kCh = document.getElementById("kChainStatus");
+      kCh.textContent = ch.status || "EMPTY";
+      kCh.className = "metric-value " + (ch.status === "VERIFIED" ? "c-live" : ch.status === "TAMPERED" ? "c-tamper" : ch.status === "GAP" ? "c-backfill" : "");
+      document.getElementById("kChainSub").textContent =
+        ch.checked_count > 0
+          ? `#${ch.first_seq}..#${ch.last_seq} | ${ch.seq_continuous ? "连续无缺" : "缺 " + (ch.missing_seqs || []).length + " 条"} | ${(ch.head_hash || "").slice(0, 8)}`
+          : "等待首条记录入库";
+
+      document.getElementById("kDelay").textContent = safeFixed(stats.avg_backfill_delay_s ?? 0, 1);
+      document.getElementById("kClock").textContent = meta.clock_synced ? "已校时" : "未校时";
+      document.getElementById("kMqtt").textContent = data.mqtt ? data.mqtt.status : "--";
+      document.getElementById("silenceBadge").textContent = `距上次入库 ${safeFixed(data.silence_s ?? 0, 1)}s`;
+
+      const recs = data.records || [];
+      const latest = recs.length ? recs[recs.length - 1] : null;
+      document.getElementById("kTemp").textContent = latest && latest.temp != null ? `${safeFixed(latest.temp, 2)}°C` : "--°C";
+      document.getElementById("kHumi").textContent = latest && latest.humi != null ? safeFixed(latest.humi, 1) : "--";
+      document.getElementById("kRsrp").textContent = meta.last_rsrp != null ? meta.last_rsrp : "--";
+
+      drawMainChart(data, displayState);
+      renderSeqMatrix(data);
+      renderEvents(data.events || []);
+      drawGnssChart(recs);
+      renderTable(recs);
+    }
+
+    function createStripePattern(ctx, color) {
+      const pCanvas = document.createElement("canvas");
+      pCanvas.width = 10;
+      pCanvas.height = 10;
+      const pCtx = pCanvas.getContext("2d");
+      pCtx.strokeStyle = color;
+      pCtx.lineWidth = 1.4;
+      pCtx.beginPath();
+      pCtx.moveTo(-2, 10);
+      pCtx.lineTo(10, -2);
+      pCtx.moveTo(0, 12);
+      pCtx.lineTo(12, 0);
+      pCtx.stroke();
+      return ctx.createPattern(pCanvas, "repeat");
+    }
+
+    function drawMainChart(data, displayState = state.displayState || "ONLINE") {
+      const canvas = document.getElementById("mainChart");
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(200, Math.floor(rect.height * dpr));
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width;
+      const H = rect.height;
+      const pad = { l: 58, r: 22, t: 30, b: 36 };
+      const plotW = Math.max(10, W - pad.l - pad.r);
+      const plotH = Math.max(10, H - pad.t - pad.b);
+
+      ctx.clearRect(0, 0, W, H);
+      const metric = state.metric;
+      const axisKey = state.axis;
+
+      const pts = (data.records || []).filter((r) => r[metric] != null && r[axisKey] != null);
+      state.renderedPoints = [];
+
+      if (!pts.length) {
+        ctx.fillStyle = "#5b6b80";
+        ctx.font = W < 480 ? "12.5px -apple-system, sans-serif" : "13.5px -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          W < 480 ? "暂无遥测数据，点击上方「播放完整演示」开始" : "暂无遥测数据，点击上方「播放完整演示」或接通 4G 开发板开始记录",
+          W / 2,
+          H / 2
+        );
+        return;
+      }
+
+      let minX = Math.min(...pts.map((p) => Number(p[axisKey])));
+      let maxX = Math.max(...pts.map((p) => Number(p[axisKey])));
+
+      let offlineGapStart = null;
+      const isDemoDevice = data.active_device === (data.demo && data.demo.device_id);
+      if (displayState === "OFFLINE" && axisKey === "captured_at") {
+        offlineGapStart = maxX;
+        const extra = isDemoDevice && data.demo && data.demo.local_unacked
+          ? Math.max(20, data.demo.local_unacked * 5)
+          : Math.max(20, Math.min(60, Number(data.silence_s) || 20));
+        maxX = maxX + extra;
+      }
+      if (maxX <= minX) maxX = minX + 10;
+
+      const vals = pts.map((p) => Number(p[metric]));
+      let minY = Math.min(...vals);
+      let maxY = Math.max(...vals);
+      if (maxY - minY < 1.0) {
+        minY -= 1.0;
+        maxY += 1.0;
+      } else {
+        const m = (maxY - minY) * 0.16;
+        minY -= m;
+        maxY += m;
+      }
+
+      const xOf = (v) => pad.l + ((v - minX) / (maxX - minX)) * plotW;
+      const yOf = (v) => pad.t + plotH - ((v - minY) / (maxY - minY)) * plotH;
+
+      // 浅色精密标尺网格
+      ctx.lineWidth = 1;
+      ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = "#5b6b80";
+      ctx.textAlign = "right";
+      for (let i = 0; i <= 5; i++) {
+        const yv = minY + ((maxY - minY) * i) / 5;
+        const py = Math.round(yOf(yv)) + 0.5;
+        ctx.strokeStyle = i === 0 ? "rgba(15, 23, 42, 0.14)" : "rgba(15, 23, 42, 0.065)";
+        ctx.beginPath();
+        ctx.moveTo(pad.l, py);
+        ctx.lineTo(W - pad.r, py);
+        ctx.stroke();
+        ctx.fillText(yv.toFixed(METRIC_META[metric].decimals), pad.l - 8, py + 3.5);
+      }
+
+      // 垂直时间刻度
+      const xTicks = W < 480 ? 3 : 5;
+      ctx.textAlign = "center";
+      for (let i = 0; i <= xTicks; i++) {
+        const xv = minX + ((maxX - minX) * i) / xTicks;
+        const px = Math.round(xOf(xv)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(px, pad.t);
+        ctx.lineTo(px, pad.t + plotH);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.05)";
+        ctx.stroke();
+        ctx.fillText(fmtClock(xv), px, H - 12);
+      }
+
+      // 左上角当前单位标尺
+      ctx.fillStyle = "#475569";
+      ctx.textAlign = "left";
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(`${METRIC_META[metric].label} (${METRIC_META[metric].unit})`, pad.l + 4, 18);
+
+      // 补传区间底色高亮
+      let bfStart = null;
+      for (let i = 0; i < pts.length; i++) {
+        if (pts[i].mode === "backfill" && bfStart === null) bfStart = i;
+        const isEnd = bfStart !== null && (pts[i].mode !== "backfill" || i === pts.length - 1);
+        if (isEnd) {
+          const endIdx = pts[i].mode === "backfill" ? i : i - 1;
+          const x1 = xOf(pts[Math.max(0, bfStart - 1)][axisKey]);
+          const x2 = xOf(pts[Math.min(pts.length - 1, endIdx + 1)][axisKey]);
+          const rectW = Math.max(6, x2 - x1);
+          const bfGrad = ctx.createLinearGradient(0, pad.t, 0, pad.t + plotH);
+          bfGrad.addColorStop(0, "rgba(245, 158, 11, 0.16)");
+          bfGrad.addColorStop(1, "rgba(245, 158, 11, 0.03)");
+          ctx.fillStyle = bfGrad;
+          ctx.fillRect(x1, pad.t, rectW, plotH);
+          ctx.fillStyle = "#b45309";
+          ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          const label = rectW < 95 ? "BACKFILL" : "已补传区间 (BACKFILL)";
+          const lx = Math.min(W - pad.r - 48, Math.max(pad.l + 48, (x1 + x2) / 2));
+          ctx.fillText(label, lx, pad.t + 15);
+          bfStart = null;
+        }
+      }
+
+      // 断网斜纹空洞区（OFFLINE GAP）
+      const redStripe = createStripePattern(ctx, "rgba(225, 29, 72, 0.16)");
+      if (offlineGapStart !== null) {
+        const gx1 = xOf(offlineGapStart);
+        const gx2 = W - pad.r;
+        const gw = Math.max(4, gx2 - gx1);
+        ctx.fillStyle = "rgba(225, 29, 72, 0.055)";
+        ctx.fillRect(gx1, pad.t, gw, plotH);
+        if (redStripe) {
+          ctx.fillStyle = redStripe;
+          ctx.fillRect(gx1, pad.t, gw, plotH);
+        }
+        ctx.strokeStyle = "rgba(225, 29, 72, 0.55)";
+        ctx.setLineDash([5, 5]);
+        ctx.strokeRect(gx1, pad.t, gw, plotH);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#be123c";
+        ctx.font = "600 12px -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        const gapText = gw < 200 ? "OFFLINE GAP" : "OFFLINE GAP（断网写本地存储，待复连补传）";
+        const gcx = Math.min(W - pad.r - 56, Math.max(pad.l + 56, (gx1 + gx2) / 2));
+        ctx.fillText(gapText, gcx, pad.t + plotH / 2);
+      }
+
+      // 检测 seq 间断造成的空洞红框
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].seq - pts[i - 1].seq > 1 && axisKey === "captured_at") {
+          const gx1 = xOf(pts[i - 1][axisKey]);
+          const gx2 = xOf(pts[i][axisKey]);
+          ctx.fillStyle = redStripe || "rgba(225, 29, 72, 0.10)";
+          ctx.fillRect(gx1, pad.t, gx2 - gx1, plotH);
+          ctx.strokeStyle = "rgba(225, 29, 72, 0.5)";
+          ctx.setLineDash([4, 4]);
+          ctx.strokeRect(gx1, pad.t, gx2 - gx1, plotH);
+          ctx.setLineDash([]);
+        }
+      }
+
+      // 折线下方面积渐变填充
+      const baseLineY = pad.t + plotH;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const isGap = axisKey === "captured_at" && (b.seq - a.seq > 1);
+        if (isGap) continue;
+        const isBackfillSeg = a.mode === "backfill" || b.mode === "backfill";
+        const ax = xOf(a[axisKey]);
+        const ay = yOf(a[metric]);
+        const bx = xOf(b[axisKey]);
+        const by = yOf(b[metric]);
+        const areaGrad = ctx.createLinearGradient(0, pad.t, 0, baseLineY);
+        if (isBackfillSeg) {
+          areaGrad.addColorStop(0, "rgba(245, 158, 11, 0.22)");
+          areaGrad.addColorStop(1, "rgba(245, 158, 11, 0.01)");
+        } else {
+          areaGrad.addColorStop(0, "rgba(16, 185, 129, 0.20)");
+          areaGrad.addColorStop(1, "rgba(16, 185, 129, 0.01)");
+        }
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx, baseLineY);
+        ctx.lineTo(ax, baseLineY);
+        ctx.closePath();
+        ctx.fillStyle = areaGrad;
+        ctx.fill();
+      }
+
+      // 逐段绘制清晰曲线
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const isBackfillSeg = a.mode === "backfill" || b.mode === "backfill";
+        const isGap = axisKey === "captured_at" && (b.seq - a.seq > 1);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(xOf(a[axisKey]), yOf(a[metric]));
+        ctx.lineTo(xOf(b[axisKey]), yOf(b[metric]));
+        ctx.lineWidth = isBackfillSeg ? 2.6 : 2.2;
+        ctx.strokeStyle = isGap ? "rgba(225, 29, 72, 0.65)" : isBackfillSeg ? "#d97706" : "#059669";
+        ctx.setLineDash(isGap ? [5, 5] : []);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 十字准星（悬停选中点）
+      if (state.hoverPoint) {
+        const hp = pts.find((p) => p.seq === state.hoverPoint.seq);
+        if (hp) {
+          const hx = xOf(hp[axisKey]);
+          const hy = yOf(hp[metric]);
+          ctx.save();
+          ctx.strokeStyle = "rgba(0, 113, 227, 0.36)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(hx, pad.t);
+          ctx.lineTo(hx, pad.t + plotH);
+          ctx.moveTo(pad.l, hy);
+          ctx.lineTo(W - pad.r, hy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(hx, hy, 8.5, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(0, 113, 227, 0.12)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(0, 113, 227, 0.78)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 数据点标记（精致白描边，在浅色画布上通透清晰）
+      pts.forEach((p) => {
+        const px = xOf(p[axisKey]);
+        const py = yOf(p[metric]);
+        state.renderedPoints.push({ px, py, rec: p });
+
+        if (!p.hash_valid) {
+          ctx.strokeStyle = "#c026d3";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(px - 5, py - 5); ctx.lineTo(px + 5, py + 5);
+          ctx.moveTo(px + 5, py - 5); ctx.lineTo(px - 5, py + 5);
+          ctx.stroke();
+        } else if (p.mode === "backfill") {
+          ctx.fillStyle = "#f59e0b";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(px, py - 5.4);
+          ctx.lineTo(px + 5.4, py);
+          ctx.lineTo(px, py + 5.4);
+          ctx.lineTo(px - 5.4, py);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = "#059669";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(px, py, 4.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      });
+    }
+
+    const mainCanvas = document.getElementById("mainChart");
+    const tooltip = document.getElementById("chartTooltip");
+    function showPointTooltip(clientX, clientY) {
+      const rect = mainCanvas.getBoundingClientRect();
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
+      let best = null;
+      let bestDist = 22;
+      for (const pt of state.renderedPoints) {
+        const d = Math.hypot(pt.px - mx, pt.py - my);
+        if (d < bestDist) {
+          bestDist = d;
+          best = pt;
+        }
+      }
+      if (!best) {
+        if (state.hoverPoint) {
+          state.hoverPoint = null;
+          if (state.lastData) drawMainChart(state.lastData, state.displayState);
+        }
+        tooltip.style.display = "none";
+        return;
+      }
+      const r = best.rec;
+      const prevSeq = state.hoverPoint ? state.hoverPoint.seq : null;
+      state.hoverPoint = r;
+      if (prevSeq !== r.seq && state.lastData) {
+        drawMainChart(state.lastData, state.displayState);
+      }
+      const m = METRIC_META[state.metric];
+      const modeStr = String(r.mode || "live").toUpperCase();
+      tooltip.innerHTML = `
+        <div><strong>#${escapeHtml(r.seq)}</strong> <span style="color:${r.mode === "backfill" ? "#b45309" : "#047857"};font-weight:600;">${escapeHtml(modeStr)}</span></div>
+        <div>${escapeHtml(m.label)}: <strong>${escapeHtml(safeFixed(r[state.metric], m.decimals))} ${escapeHtml(m.unit)}</strong></div>
+        <div>采集: ${escapeHtml(r.captured_iso)}</div>
+        <div>延迟: ${escapeHtml(r.ingest_delay_s)}s | ${escapeHtml((r.hash || "").slice(0, 12))}</div>
+        <div>校验: <span style="color:${r.hash_valid ? "#047857" : "#be123c"};font-weight:600;">${r.hash_valid ? "SHA-256 通过" : "检测到篡改"}</span></div>
+      `;
+      tooltip.style.display = "block";
+      const tipW = tooltip.offsetWidth || 220;
+      const maxLeft = Math.max(8, rect.width - tipW - 8);
+      tooltip.style.left = Math.min(maxLeft, Math.max(8, best.px + 14)) + "px";
+      tooltip.style.top = Math.max(8, Math.min(rect.height - 102, best.py - 84)) + "px";
+    }
+    mainCanvas.addEventListener("mousemove", (e) => showPointTooltip(e.clientX, e.clientY));
+    mainCanvas.addEventListener("click", (e) => showPointTooltip(e.clientX, e.clientY));
+    mainCanvas.addEventListener("mouseleave", () => {
+      tooltip.style.display = "none";
+      if (state.hoverPoint) {
+        state.hoverPoint = null;
+        if (state.lastData) drawMainChart(state.lastData, state.displayState);
+      }
+    });
+
+    function renderSeqMatrix(data) {
+      const box = document.getElementById("seqMatrix");
+      const ch = data.chain || {};
+      const bySeq = new Map((data.records || []).map((r) => [r.seq, r]));
+      if (!ch.checked_count) {
+        box.innerHTML = '<span style="color:var(--ink-muted);font-size:12px;">等待首条记录入库</span>';
+        document.getElementById("seqSummary").textContent = "0 条";
+        return;
+      }
+      document.getElementById("seqSummary").textContent =
+        `#${ch.first_seq} ~ #${ch.last_seq}（缺 ${(ch.missing_seqs || []).length} / 异常 ${(ch.tampered_seqs || []).length}）`;
+      const start = Math.max(ch.first_seq, ch.last_seq - 79);
+      let html = "";
+      for (let s = start; s <= ch.last_seq; s++) {
+        const rec = bySeq.get(s);
+        if (!rec) {
+          html += `<span class="seq-tile seq-missing" title="seq #${s} 缺失（待补传）">#${s}</span>`;
+        } else if (!rec.hash_valid) {
+          html += `<span class="seq-tile seq-tamper" title="seq #${s} 哈希校验失败">#${s}</span>`;
+        } else if (rec.mode === "backfill") {
+          html += `<span class="seq-tile seq-backfill" title="seq #${s} 补传 | 延迟 ${escapeHtml(rec.ingest_delay_s)}s | ${escapeHtml(rec.hash)}">#${s}</span>`;
+        } else {
+          html += `<span class="seq-tile seq-live" title="seq #${s} 实时 | ${escapeHtml(rec.hash)}">#${s}</span>`;
+        }
+      }
+      box.innerHTML = html;
+    }
+
+    function renderEvents(events) {
+      const box = document.getElementById("eventList");
+      document.getElementById("eventCount").textContent = `${events.length} 条`;
+      if (!events.length) {
+        box.innerHTML = '<div style="color:var(--ink-muted);font-size:12.5px;">暂无状态切换或补传记录</div>';
+        return;
+      }
+      box.innerHTML = events
+        .slice(0, 40)
+        .map((ev) => {
+          const rawKind = String(ev.state || ev.kind || "").toUpperCase();
+          const safeClass = SAFE_EVENT_KINDS.has(rawKind) ? rawKind : "STATE";
+          return `
+            <div class="event-item kind-${safeClass}">
+              <div class="event-meta"><span>${escapeHtml(ev.kind)} / ${escapeHtml(ev.state)}</span><span>${escapeHtml(fmtClock(ev.ts))}</span></div>
+              <div>${escapeHtml(ev.message)}</div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function drawGnssChart(records) {
+      const canvas = document.getElementById("gnssChart");
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(260, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(180, Math.floor(rect.height * dpr));
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const W = rect.width;
+      const H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+
+      // 浅色精密同心圆参考网格
+      ctx.save();
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.075)";
+      ctx.lineWidth = 1;
+      const cx = W / 2;
+      const cy = H / 2;
+      const maxR = Math.min(W, H) * 0.42;
+      [0.35, 0.68, 1].forEach((r) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, maxR * r, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      ctx.beginPath();
+      ctx.moveTo(cx, 12); ctx.lineTo(cx, H - 12);
+      ctx.moveTo(12, cy); ctx.lineTo(W - 12, cy);
+      ctx.stroke();
+      ctx.restore();
+
+      const gpts = records.filter((r) => r.lat != null && r.lon != null);
+      const badge = document.getElementById("gnssBadge");
+      if (!gpts.length) {
+        badge.textContent = "未收到坐标";
+        ctx.fillStyle = "#5b6b80";
+        ctx.font = "12.5px -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("未检测到 GNSS 坐标，室内演示可不开启定位", W / 2, H / 2 + 4);
+        return;
+      }
+      badge.textContent = `${gpts.length} 个定位点`;
+      const pad = 28;
+      const minLat = Math.min(...gpts.map((p) => p.lat));
+      const maxLat = Math.max(...gpts.map((p) => p.lat));
+      const minLon = Math.min(...gpts.map((p) => p.lon));
+      const maxLon = Math.max(...gpts.map((p) => p.lon));
+      const spanLat = maxLat - minLat;
+      const spanLon = maxLon - minLon;
+
+      const temps = gpts.map((p) => (Number.isFinite(Number(p.temp)) ? Number(p.temp) : 25));
+      const minT = Math.min(...temps);
+      const maxT = Math.max(minT + 1, Math.max(...temps));
+
+      const xOf = (lon) => (spanLon < 1e-7 ? W / 2 : pad + ((lon - minLon) / spanLon) * (W - pad * 2));
+      const yOf = (lat) => (spanLat < 1e-7 ? H / 2 : H - pad - ((lat - minLat) / spanLat) * (H - pad * 2));
+
+      for (let i = 1; i < gpts.length; i++) {
+        const a = gpts[i - 1];
+        const b = gpts[i];
+        ctx.beginPath();
+        ctx.moveTo(xOf(a.lon), yOf(a.lat));
+        ctx.lineTo(xOf(b.lon), yOf(b.lat));
+        ctx.strokeStyle = b.mode === "backfill" ? "#d97706" : "rgba(0, 113, 227, 0.65)";
+        ctx.lineWidth = b.mode === "backfill" ? 2.6 : 2.0;
+        ctx.stroke();
+      }
+      gpts.forEach((p) => {
+        const px = xOf(p.lon);
+        const py = yOf(p.lat);
+        const tv = Number.isFinite(Number(p.temp)) ? Number(p.temp) : 25;
+        const ratio = (tv - minT) / (maxT - minT);
+        const hue = Math.round(212 - ratio * 204);
+        ctx.fillStyle = `hsl(${hue}, 82%, 46%)`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.mode === "backfill" ? 5.2 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = p.mode === "backfill" ? "#f59e0b" : "#ffffff";
+        ctx.lineWidth = p.mode === "backfill" ? 2.2 : 1.6;
+        ctx.stroke();
+      });
+    }
+
+    function renderTable(records) {
+      const tbody = document.getElementById("recordsTbody");
+      const rows = records.slice(-60).reverse();
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="12" style="text-align:center;color:var(--ink-muted);padding:20px;">暂无入库记录</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows
+        .map((r) => `
+          <tr>
+            <td>#${escapeHtml(r.seq)}</td>
+            <td><span class="badge-mini ${r.mode === "backfill" ? "b-backfill" : "b-live"}">${escapeHtml(r.mode)}</span></td>
+            <td>${escapeHtml(r.captured_iso)}</td>
+            <td>${escapeHtml(r.ingest_delay_s)}s</td>
+            <td>${r.temp != null ? safeFixed(r.temp, 2) : "--"}</td>
+            <td>${r.humi != null ? safeFixed(r.humi, 1) : "--"}</td>
+            <td>${r.lux_v != null ? safeFixed(r.lux_v, 2) : "--"}</td>
+            <td>${r.g_delta != null ? safeFixed(r.g_delta, 2) : "--"}</td>
+            <td>${r.rsrp != null ? escapeHtml(r.rsrp) : "--"}</td>
+            <td style="color:var(--ink-muted)">${escapeHtml((r.prev_hash || "").slice(0, 10))}</td>
+            <td>${escapeHtml((r.hash || "").slice(0, 10))}</td>
+            <td><span class="badge-mini ${r.hash_valid ? "b-ok" : "b-bad"}">${r.hash_valid ? "通过" : "篡改"}</span></td>
+          </tr>
+        `)
+        .join("");
+    }
+
+    async function pollState(force = false) {
+      if ((document.hidden || state.pollPaused) && !force) return;
+      if (state.pollController) {
+        if (!force) return;
+        state.pollController.abort();
+      }
+      const seq = ++state.pollSeq;
+      const ctrl = new AbortController();
+      state.pollController = ctrl;
+      try {
+        const q = new URLSearchParams({ axis: state.axis });
+        if (state.selectedDev) q.set("dev", state.selectedDev);
+        const res = await fetch(apiUrl("api/state?" + q.toString()), { signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (seq !== state.pollSeq) return;
+        state.pollFailures = 0;
+        document.getElementById("netAlert").classList.remove("show");
+        renderAll(data);
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        state.pollFailures += 1;
+        if (state.pollFailures >= 3) {
+          document.getElementById("netAlertText").textContent = `与后端通信异常（已连续失败 ${state.pollFailures} 次），正在自动重连`;
+          document.getElementById("netAlert").classList.add("show");
+        }
+      } finally {
+        if (state.pollController === ctrl) {
+          state.pollController = null;
+        }
+      }
+    }
+
+    pollState(true);
+    setInterval(() => pollState(false), 900);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !state.pollPaused) pollState(true);
+    });
+    window.addEventListener("resize", () => {
+      if (state.lastData) renderAll(state.lastData);
+    });
+  </script>
+</body>
+</html>
