@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOST="${BLACKBOX_HOST:-127.0.0.1}"
 PORT="8090"
 BROKER="broker.emqx.io"
 NO_MQTT=0
@@ -13,6 +14,7 @@ SERIAL_PORT="/dev/ttyACM0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --host) HOST="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --broker) BROKER="$2"; shift 2 ;;
     --no-mqtt) NO_MQTT=1; shift ;;
@@ -24,6 +26,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       cat <<EOF
 用法: $0 [选项]
+  --host <地址>          Web 看板监听地址（默认 127.0.0.1；非回环监听前请配置访问控制）
   --port <端口号>        Web 看板监听端口（默认 8090）
   --broker <主机>        MQTT Broker（默认 broker.emqx.io）
   --no-mqtt              关闭公网 MQTT 订阅（适合内网屏蔽 1883 / 串口桥接 / 纯演示模式）
@@ -63,12 +66,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-ARGS=(--host 0.0.0.0 --port "$PORT" --broker "$BROKER")
+ARGS=(--host "$HOST" --port "$PORT" --broker "$BROKER")
 if [[ "$NO_MQTT" -eq 1 ]]; then
   ARGS+=(--no-mqtt)
 fi
 
 echo "=== 启动断网补传「黑匣子」云端汇聚后端与 Web 看板 ==="
+echo "  监听地址: ${HOST}:${PORT}（控制台没有内建认证；非回环监听前请设置访问控制）"
 python3 -u "$ROOT_DIR/server/blackbox_server.py" "${ARGS[@]}" &
 SERVER_PID=$!
 

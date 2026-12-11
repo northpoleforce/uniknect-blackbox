@@ -2,6 +2,15 @@
 
 本文件记录项目版本发布与关键改动，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.1.0] - 2026-12-11
+
+### 安全与部署加固
+
+- `server/blackbox_server.py` 与 `scripts/blackbox_start_dashboard.sh` 默认监听收紧为 `127.0.0.1`；移除通配 CORS 响应头，`OPTIONS` 改为 `405`，补充安全响应头与 JSON `Content-Type` 校验。
+- `scripts/deploy_blackbox_cloud.sh` 改为强制显式指定 `--extra-broker`（`host:port` 或 `none`），独立站点同步前校验完整 HTTPS 证书对，不再删除系统默认站点配置，Nginx 变更失败自动回滚；共存代理拒绝非 HTTPS 请求。
+- 文档同步补充安全风险边界与部署说明。
+- 新增 `tests/test_cloud_deploy_safety.py` 与 `tests/test_http_security.py`，并接入 `scripts/blackbox_verify.sh` 与 GitHub Actions CI。
+
 ## [1.0.0] - 2026-12-11
 
 首次作为独立开源仓库发布，包含设备端 MicroPython 固件、零依赖 Python 后端、单文件离线可用看板、刷机与导卡工具、自动化测试与完整技术文档。

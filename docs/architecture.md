@@ -69,7 +69,7 @@ stateDiagram-v2
     [*] --> OFFLINE: "上电挂载 SD/UFS 并自恢复元数据"
     OFFLINE --> ONLINE: "4G 附着 + RTC 校时 + MQTT 就绪且 unacked == 0"
     OFFLINE --> DRAIN: "4G 附着 + MQTT 就绪且存在积压 unacked > 0"
-    ONLINE --> OFFLINE: "拔天线 / 发布失败 / 连续 ACK 超时 / 模拟断网"
+    ONLINE --> OFFLINE: "无线链路故障 / 发布失败 / 连续 ACK 超时 / 模拟断网"
     ONLINE --> DRAIN: "检测到未确认积压 unacked > 1"
     DRAIN --> OFFLINE: "补传途中再次断网 (保留 acked_seq 游标)"
     DRAIN --> ONLINE: "按 seq 升序排空全部积压 (unacked == 0)"

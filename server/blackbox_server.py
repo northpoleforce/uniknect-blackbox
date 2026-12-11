@@ -426,9 +426,10 @@ def make_handler(ctx):
             body = json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self._safe_write(body)
@@ -436,9 +437,9 @@ def make_handler(ctx):
         def _send_bytes(self, data, content_type, status=HTTPStatus.OK, filename=None, cache_control="no-cache"):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
-            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Referrer-Policy", "same-origin")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             if cache_control:
                 self.send_header("Cache-Control", cache_control)
             if filename:
@@ -463,10 +464,9 @@ def make_handler(ctx):
             return self.rfile.read(length).decode("utf-8", errors="replace")
 
         def do_OPTIONS(self):
-            self.send_response(HTTPStatus.NO_CONTENT)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_response(HTTPStatus.METHOD_NOT_ALLOWED)
+            self.send_header("Allow", "GET, POST")
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def do_GET(self):
@@ -552,6 +552,11 @@ def make_handler(ctx):
         def do_POST(self):
             parsed = urlparse(self.path)
             path = _normalize_path(parsed.path)
+
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._send_json({"error": "Content-Type must be application/json"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                return
 
             try:
                 raw = self._read_body_str()
@@ -743,7 +748,7 @@ def _parse_broker_spec(spec, default_port=1883):
 
 
 def create_server(
-    host="0.0.0.0",
+    host="127.0.0.1",
     port=8090,
     db_path=DEFAULT_DB,
     broker="broker.emqx.io",
@@ -772,7 +777,7 @@ def create_server(
 
 def main():
     parser = argparse.ArgumentParser(description="UniKnect 断网补传「黑匣子」云端汇聚与演示看板服务")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--db", default=DEFAULT_DB)
     parser.add_argument("--broker", default="broker.emqx.io")

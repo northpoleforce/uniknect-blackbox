@@ -29,13 +29,12 @@ echo ""
 echo "[1/5] 静态语法校验 (Python py_compile + 前端 JS node --check)..."
 python3 -m py_compile \
   "$ROOT_DIR"/micropython/blackbox/*.py \
-  "$ROOT_DIR"/server/blackbox_*.py \
-  "$ROOT_DIR"/server/mqtt_lite.py \
-  "$ROOT_DIR"/tools/deploy_blackbox.py \
-  "$ROOT_DIR"/tools/export_blackbox_csv.py \
-  "$ROOT_DIR"/tools/blackbox_serial_bridge.py \
-  "$ROOT_DIR"/tests/test_blackbox_pipeline.py
+  "$ROOT_DIR"/server/*.py \
+  "$ROOT_DIR"/tools/*.py \
+  "$ROOT_DIR"/tests/*.py
 echo "  -> Python 语法校验 PASS"
+bash -n "$ROOT_DIR"/scripts/*.sh
+echo "  -> Shell 脚本语法校验 PASS"
 
 if command -v node >/dev/null 2>&1; then
   python3 - "$ROOT_DIR" <<'PY'
@@ -57,8 +56,8 @@ else
 fi
 
 echo ""
-echo "[2/5] 运行黑匣子与公共库全套 pytest 自动化测试..."
-python3 -m pytest -v "$ROOT_DIR/tests/test_blackbox_pipeline.py"
+echo "[2/5] 运行黑匣子与安全全套 pytest 自动化测试..."
+python3 -m pytest -v "$ROOT_DIR/tests"
 
 echo ""
 echo "[3/5] 临时后端全接口闭环验收 (ONLINE->OFFLINE->DRAIN + 双轴 + 防篡改)..."
