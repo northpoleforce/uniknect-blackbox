@@ -215,6 +215,9 @@ class BlackboxStore:
         try:
             raw = self._b.read_chunk(self.meta_path, 0, 1024)
             txt = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            brace_idx = txt.find("{")
+            if brace_idx > 0:
+                txt = txt[brace_idx:]
             m = json.loads(txt)
             self.next_seq = int(m.get("next_seq", 1))
             self.acked_seq = int(m.get("acked_seq", 0))

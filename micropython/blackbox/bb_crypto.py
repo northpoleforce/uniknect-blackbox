@@ -94,8 +94,11 @@ def _to_int_or_none(s):
 
 
 def csv_line_to_record(line):
-    """将单行 CSV 解析回标准记录字典；遇到掉电截断或损坏行返回 None 而非抛出异常。"""
+    """将单行 CSV 解析回标准记录字典；兼容剥离 EC200U 偶发混入的 AT 回显前缀，损坏行返回 None 不抛异常。"""
     text = line.strip()
+    if "\r" in text:
+        # 实机避坑：EC200U 共享 AT 通道偶发将 AT+QFCLOSE/AT+QISEND 回显粘在行首，取最后一个 \r 后的纯净数据段
+        text = text.rsplit("\r", 1)[-1].strip()
     if not text or text.startswith("dev,seq,"):
         return None
     parts = text.split(",")

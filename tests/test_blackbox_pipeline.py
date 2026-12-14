@@ -847,9 +847,15 @@ def test_store_o1_cursor_multi_segment_and_corrupt_line_resilience():
             store.append_sample(_sample(base_ts + i * 5, temp=27.5, state="OFFLINE"))
         assert store.unacked_count() == 25
 
-        # 3. 故意往活跃分片写入一条掉电粘连损坏行（逗号数 >= 19 但 seq 非数字）
+        # 3. 故意往活跃分片写入两条异常行：
+        #    (a) 掉电粘连损坏行（必须安全跳过绝不崩溃）
+        #    (b) EC200U 真实实机捕获的 AT 回显粘连行（剥离 \r 前缀后仍可完整恢复且 SHA-256 通过！）
         corrupt_line = b"bb_test,CORRUPT_SEQ,not_ts,bad,1,OFFLINE,nanx,50,1,9.8,0,0,0,0,,,NONE,0000,1111\n"
         backend.append_bytes(store.active_segment_path(), corrupt_line)
+        at_glued = "AT+QFCLOSE=1027\rAT+QISEND=0,2\rbb_01,125,1797256162,2026-12-14T13:49:22Z,1,ONLINE,23.95,52.20,1.91,9.35,0.46,-91,10.0,16,,,NONE,8fcf47e9e56ce105,d29d8cd2cbbfb341"
+        parsed_at = csv_line_to_record(at_glued)
+        assert parsed_at is not None and parsed_at["dev"] == "bb_01" and parsed_at["seq"] == 125
+        assert compute_evidence_hash(parsed_at, parsed_at["prev_hash"]) == parsed_at["hash"]
         # 再正常写入 2 条，确保坏行后面的正常记录依旧能补传
         for i in range(85, 87):
             store.append_sample(_sample(base_ts + i * 5, temp=28.0, state="OFFLINE"))
