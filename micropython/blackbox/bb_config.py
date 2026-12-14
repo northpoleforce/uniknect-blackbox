@@ -32,8 +32,8 @@ DRAIN_PACE_MS = 300               # 补传限速间隔（毫秒），防止复�
 BACKOFF_BASE_S = 2                # 断网重连初始退避（秒）
 BACKOFF_MAX_S = 30                # 断网重连最大退避（秒）
 REQUIRE_APP_ACK = False           # False: Broker 发布即确认（兼容串口桥接/内网）；True: 等待云端 SQLite 落库 /ack（刷机可传 --ack-mode app）
-APP_ACK_TIMEOUT_MS = 3500         # 等待云端 ACK 超时（毫秒）
-MAX_CONSECUTIVE_ACK_MISS = 2      # 连续未收到 ACK 次数达到此值即判定断网进入 OFFLINE
+APP_ACK_TIMEOUT_MS = 6000         # 等待云端 ACK 超时（毫秒，适配公网 Broker 偶发 RTT 抖动）
+MAX_CONSECUTIVE_ACK_MISS = 3      # 连续未收到 ACK 次数达到此值即判定断网进入 OFFLINE
 ENABLE_SERIAL_JSON = True         # 经 4G 成功上报或状态切换时输出 [BB_TX_JSON]/[BB_STATUS_JSON] 供串口桥接看板使用（OFFLINE 期间不输出 TX）
 
 # 时钟同步配置（上电优先校时，避免离线曲线时间轴歪斜）

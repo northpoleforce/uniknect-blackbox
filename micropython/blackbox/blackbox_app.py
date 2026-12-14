@@ -1,7 +1,9 @@
 # blackbox_app.py - 断网补传「黑匣子」三态主控状态机 (ONLINE / OFFLINE / DRAIN)
 
+import binascii
 import gc
 import json
+import sys
 import time
 from quectel import Network, GNSS, Log
 try:
@@ -68,6 +70,19 @@ class BlackboxApp:
         self._last_drain_ms = 0
         self._last_mqtt_activity_ms = 0
         self._last_rsrp = None
+        self._empty_drain_reads = 0
+        self._client_id = self._make_client_id()
+
+    def _make_client_id(self):
+        suffix = ""
+        try:
+            import machine
+            uid = machine.unique_id()
+            if uid:
+                suffix = "_" + binascii.hexlify(uid).decode("ascii")[-6:]
+        except Exception:
+            pass
+        return cfg.DEVICE_ID + "_bb" + suffix
 
     def _set_state(self, new_state, reason="", force_publish=False):
         changed = new_state != self.state
@@ -222,7 +237,7 @@ class BlackboxApp:
 
             if self.mqtt is None:
                 c = MQTTClient(
-                    client_id=cfg.DEVICE_ID + "_bb",
+                    client_id=self._client_id,
                     server=cfg.MQTT_BROKER,
                     port=cfg.MQTT_PORT,
                     user=cfg.MQTT_USER,
@@ -330,7 +345,12 @@ class BlackboxApp:
         deadline = time.ticks_add(time.ticks_ms(), cfg.APP_ACK_TIMEOUT_MS)
         while time.ticks_diff(deadline, time.ticks_ms()) > 0:
             try:
-                self.mqtt.check_msg()
+                for _ in range(3):
+                    if self.mqtt is None:
+                        return False
+                    self.mqtt.check_msg()
+                    if self.store.acked_seq >= target_seq or self._pending_sim_offline is True:
+                        break
             except Exception as e:
                 print("[MQTT] check_msg error:", e)
                 self._drop_mqtt("check_msg_error")
@@ -473,12 +493,16 @@ class BlackboxApp:
                     )
                 elif self._pending_sim_offline is True:
                     self._apply_pending_sim_offline()
-                else:
+                elif self.mqtt is None:
                     self._set_state(self.STATE_OFFLINE, "live_publish_or_ack_failed")
                     print(
                         "[OFFLINE] writing seq=#%d t=%sC h=%s%% -> %s (unacked=%d)"
                         % (rec["seq"], rec["temp"], rec["humi"], self.store.active_segment_path(), self.store.unacked_count())
                     )
+                else:
+                    # 单次公网 ACK 抖动超时但连接仍在，转入 DRAIN 等待补传重试而不误报离线
+                    self._last_drain_ms = 0
+                    self._set_state(self.STATE_DRAIN, "ack_retry_pending")
         elif self.state == self.STATE_OFFLINE:
             print(
                 "[OFFLINE] writing seq=#%d t=%sC h=%s%% hash=%s -> %s (unacked=%d overrun=%d)"
@@ -518,12 +542,38 @@ class BlackboxApp:
         """在 DRAIN 状态下按 seq 升序限速补传一批未确认记录。"""
         if self.state != self.STATE_DRAIN or self.sim_offline:
             return 0
-        batch = self.store.read_unacked_batch(limit=cfg.DRAIN_BATCH_SIZE)
-        if not batch:
-            if not self.store.has_unacked():
-                self._set_state(self.STATE_ONLINE, "drain_complete")
+        if self.mqtt is None:
+            self._set_state(self.STATE_OFFLINE, "drain_no_mqtt")
             return 0
 
+        gc.collect()
+        try:
+            batch = self.store.read_unacked_batch(limit=cfg.DRAIN_BATCH_SIZE)
+        except Exception as e:
+            print("[DRAIN] read_unacked_batch error:", e)
+            return 0
+
+        if not batch:
+            if not self.store.has_unacked():
+                self._empty_drain_reads = 0
+                self._set_state(self.STATE_ONLINE, "drain_complete")
+            else:
+                self._empty_drain_reads += 1
+                print("[DRAIN] empty batch with unacked=%d (retry=%d)" % (self.store.unacked_count(), self._empty_drain_reads))
+                # 若磁盘上对应未确认分片已彻底损坏丢失，连续 3 次全量回退仍读不到有效记录则推进丢弃水位脱困
+                if self._empty_drain_reads >= 3:
+                    lost = self.store.unacked_count()
+                    self.store.overrun_count += lost
+                    self.store.dropped_through_seq = self.store.next_seq - 1
+                    self.store.acked_seg = self.store.active_seg
+                    self.store.acked_offset = self.store._b.file_size(self.store.active_segment_path())
+                    self.store._save_meta()
+                    self._empty_drain_reads = 0
+                    print("[DRAIN] unrecoverable missing records skipped (lost=%d), returning to ONLINE" % lost)
+                    self._set_state(self.STATE_ONLINE, "drain_recovered_gap")
+            return 0
+
+        self._empty_drain_reads = 0
         print("[DRAIN] draining batch of %d records (total unacked=%d)..." % (len(batch), self.store.unacked_count()))
         drained = 0
         for rec in batch:
@@ -534,7 +584,8 @@ class BlackboxApp:
             if not ok:
                 if self._pending_sim_offline is True:
                     self._apply_pending_sim_offline()
-                else:
+                elif self.mqtt is None:
+                    # 仅在 socket 真正断链或连续超时达阈值后才退回 OFFLINE；单次公网抖动超时留在 DRAIN 下轮重试
                     self._set_state(self.STATE_OFFLINE, "drain_interrupted")
                 return drained
             drained += 1
@@ -554,57 +605,66 @@ class BlackboxApp:
         cycles = 0
         try:
             while True:
-                now_ms = time.ticks_ms()
+                try:
+                    now_ms = time.ticks_ms()
 
-                # 1. 按键交互：短按立即采样，长按切换软件模拟断网（现场备用演示开关）
-                self.sensors.poll_button()
-                btn = self.sensors.consume_button()
-                manual_sample = False
-                if btn == "long":
-                    new_sim = not self.sim_offline
-                    print("[BUTTON] long press -> sim_offline =", new_sim)
-                    self._apply_sim_offline(new_sim, source="button", now_ms=now_ms)
-                elif btn == "short":
-                    manual_sample = True
+                    # 1. 按键交互：短按立即采样，长按切换软件模拟断网（现场备用演示开关）
+                    self.sensors.poll_button()
+                    btn = self.sensors.consume_button()
+                    manual_sample = False
+                    if btn == "long":
+                        new_sim = not self.sim_offline
+                        print("[BUTTON] long press -> sim_offline =", new_sim)
+                        self._apply_sim_offline(new_sim, source="button", now_ms=now_ms)
+                    elif btn == "short":
+                        manual_sample = True
 
-                # 2. 持续轮询 MQTT 控制面/ACK 并发送心跳保活（含模拟断网期间，确保远程恢复指令秒达）
-                self._poll_mqtt_and_keepalive(now_ms)
-                self._apply_pending_sim_offline(now_ms)
+                    # 2. 持续轮询 MQTT 控制面/ACK 并发送心跳保活（含模拟断网期间，确保远程恢复指令秒达）
+                    self._poll_mqtt_and_keepalive(now_ms)
+                    self._apply_pending_sim_offline(now_ms)
 
-                # 3. 断网态指数退避自动重连（真断网恢复数据面；模拟断网时仅静默自愈控制面监听）
-                if self.state == self.STATE_OFFLINE:
-                    if not self.sim_offline:
-                        if time.ticks_diff(now_ms, self._next_reconnect_ms) >= 0:
-                            if self._try_connect_network_and_mqtt(allow_sim_offline=False):
-                                if self.store.has_unacked():
-                                    self._last_drain_ms = 0
-                                    self._set_state(self.STATE_DRAIN, "reconnected_with_backlog")
-                                else:
-                                    self._set_state(self.STATE_ONLINE, "reconnected_clean")
-                    elif self.mqtt is None and time.ticks_diff(now_ms, self._next_reconnect_ms) >= 0:
-                        self._try_connect_network_and_mqtt(allow_sim_offline=True)
+                    # 3. 断网态指数退避自动重连（真断网恢复数据面；模拟断网时仅静默自愈控制面监听）
+                    if self.state == self.STATE_OFFLINE:
+                        if not self.sim_offline:
+                            if time.ticks_diff(now_ms, self._next_reconnect_ms) >= 0:
+                                if self._try_connect_network_and_mqtt(allow_sim_offline=False):
+                                    if self.store.has_unacked():
+                                        self._last_drain_ms = 0
+                                        self._set_state(self.STATE_DRAIN, "reconnected_with_backlog")
+                                    else:
+                                        self._set_state(self.STATE_ONLINE, "reconnected_clean")
+                        elif self.mqtt is None and time.ticks_diff(now_ms, self._next_reconnect_ms) >= 0:
+                            self._try_connect_network_and_mqtt(allow_sim_offline=True)
 
-                # 4. 周期采样（任何状态下绝不间断，始终写黑匣子 CSV）
-                interval_s = self._current_sample_interval_s()
-                due = (
-                    self._last_sample_ms == 0
-                    or time.ticks_diff(now_ms, self._last_sample_ms) >= interval_s * 1000
-                )
-                if manual_sample or due:
-                    self._last_sample_ms = now_ms
-                    self.step_sample()
-                    self._apply_pending_sim_offline(time.ticks_ms())
-                    cycles += 1
-                    if max_cycles > 0 and cycles >= max_cycles:
-                        break
+                    # 4. 周期采样（任何状态下绝不间断，始终写黑匣子 CSV）
+                    interval_s = self._current_sample_interval_s()
+                    due = (
+                        self._last_sample_ms == 0
+                        or time.ticks_diff(now_ms, self._last_sample_ms) >= interval_s * 1000
+                    )
+                    if manual_sample or due:
+                        self._last_sample_ms = now_ms
+                        self.step_sample()
+                        self._apply_pending_sim_offline(time.ticks_ms())
+                        cycles += 1
+                        if max_cycles > 0 and cycles >= max_cycles:
+                            break
 
-                # 5. 复连补传（限速分批，避免阻塞采样）
-                if self.state == self.STATE_DRAIN and not self.sim_offline:
-                    if self._last_drain_ms == 0 or time.ticks_diff(now_ms, self._last_drain_ms) >= 500:
-                        self._last_drain_ms = now_ms
-                        self.step_drain_one_batch()
+                    # 5. 复连补传（限速分批，避免阻塞采样）
+                    if self.state == self.STATE_DRAIN and not self.sim_offline:
+                        if self._last_drain_ms == 0 or time.ticks_diff(now_ms, self._last_drain_ms) >= 500:
+                            self._last_drain_ms = now_ms
+                            self.step_drain_one_batch()
 
-                time.sleep_ms(100)
+                    time.sleep_ms(100)
+                except KeyboardInterrupt:
+                    raise
+                except Exception as e:
+                    print("[LOOP] recovered from unexpected error:", e)
+                    if hasattr(sys, "print_exception"):
+                        sys.print_exception(e)
+                    gc.collect()
+                    time.sleep_ms(500)
         except KeyboardInterrupt:
             print("\n[EXIT] KeyboardInterrupt")
         finally:

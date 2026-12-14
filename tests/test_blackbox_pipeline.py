@@ -789,3 +789,106 @@ def test_blackbox_app_remote_sim_offline_and_resume_keepalive():
         httpd.ctx.engine.close()
         httpd.server_close()
         broker.stop()
+
+
+def test_store_o1_cursor_multi_segment_and_corrupt_line_resilience():
+    """
+    回归测试（复现 seq=#168..#191 跨分片 DRAIN 停滞故障）：
+    1. 在线确认 180 条后跨分片离线写入 25 条，验证 read_unacked_batch O(1) 字节游标直接跳到 #181，不重扫旧分片头部；
+    2. 故意往分片注入掉电损坏/粘连行，验证 csv_line_to_record 与 read_unacked_batch 安全跳过坏行绝不崩溃；
+    3. 模拟缺失旧元数据 acked_seg/acked_offset（旧版升级场景），验证自动回退全量扫描并自修复游标。
+    """
+    class _CountingFSBackend(LocalFSBackend):
+        def __init__(self, root_dir):
+            super().__init__(root_dir, simulate_sd=False)
+            self.chunk_reads = 0
+            self.file_opens = 0
+            self.active_handles = 0
+
+        def open_read(self, path, start_offset=0):
+            raw_f = super().open_read(path, start_offset=start_offset)
+            if raw_f is None:
+                return None
+            self.file_opens += 1
+            self.active_handles += 1
+            outer = self
+
+            class _TrackedFile:
+                def read(self, n):
+                    outer.chunk_reads += 1
+                    return raw_f.read(n)
+
+                def close(self):
+                    outer.active_handles -= 1
+                    return raw_f.close()
+
+            return _TrackedFile()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        backend = _CountingFSBackend(tmp)
+        store = BlackboxStore(
+            backend=backend,
+            ufs_segment_bytes=4096,
+            ufs_max_segments=8,
+        )
+        base_ts = 1797250000
+
+        # 1. 在线写入并逐条确认前 60 条（跨越多个 4KB 分片）
+        for i in range(60):
+            rec = store.append_sample(_sample(base_ts + i * 5, temp=25.0 + (i % 5) * 0.1, state="ONLINE"))
+            store.mark_acked(rec["seq"])
+        assert store.active_seg >= 2
+        assert store.acked_seg == store.active_seg
+        assert store.acked_offset > 0
+        assert store.unacked_count() == 0
+
+        # 2. 模拟断网期间继续写入 25 条（再次跨分片）
+        for i in range(60, 85):
+            store.append_sample(_sample(base_ts + i * 5, temp=27.5, state="OFFLINE"))
+        assert store.unacked_count() == 25
+
+        # 3. 故意往活跃分片写入一条掉电粘连损坏行（逗号数 >= 19 但 seq 非数字）
+        corrupt_line = b"bb_test,CORRUPT_SEQ,not_ts,bad,1,OFFLINE,nanx,50,1,9.8,0,0,0,0,,,NONE,0000,1111\n"
+        backend.append_bytes(store.active_segment_path(), corrupt_line)
+        # 再正常写入 2 条，确保坏行后面的正常记录依旧能补传
+        for i in range(85, 87):
+            store.append_sample(_sample(base_ts + i * 5, temp=28.0, state="OFFLINE"))
+        assert store.unacked_count() == 27
+
+        # 4. 统计 O(1) 游标读取前 5 条未确认记录的 I/O 次数（不应重扫最旧分片，且句柄必须同步归零！）
+        backend.file_opens = 0
+        backend.chunk_reads = 0
+        b1 = store.read_unacked_batch(limit=5)
+        assert [r["seq"] for r in b1] == [61, 62, 63, 64, 65]
+        assert backend.file_opens <= 2
+        assert backend.chunk_reads <= 6
+        assert backend.active_handles == 0
+
+        # 5. 逐批确认排空全部 27 条（中间遇到损坏行必须安全跳过不崩溃）
+        drained_seqs = []
+        while store.has_unacked():
+            batch = store.read_unacked_batch(limit=5)
+            assert batch, "should never stall with valid unacked records remaining"
+            for r in batch:
+                drained_seqs.append(r["seq"])
+                store.mark_acked(r["seq"])
+        assert drained_seqs == list(range(61, 88))
+        assert store.unacked_count() == 0
+
+        # 6. 模拟旧版 bb_meta.json（不含 acked_seg / acked_offset）重启加载仍能正确补传
+        rec88 = store.append_sample(_sample(base_ts + 900, temp=26.1, state="OFFLINE"))
+        rec89 = store.append_sample(_sample(base_ts + 905, temp=26.2, state="OFFLINE"))
+        meta_file = backend._real(store.meta_path)
+        meta = json.loads(open(meta_file, encoding="utf-8").read())
+        meta.pop("acked_seg", None)
+        meta.pop("acked_offset", None)
+        open(meta_file, "w", encoding="utf-8").write(json.dumps(meta))
+
+        reloaded = BlackboxStore(
+            backend=LocalFSBackend(tmp, simulate_sd=False),
+            ufs_segment_bytes=4096,
+            ufs_max_segments=8,
+        )
+        tail = reloaded.read_unacked_batch(limit=5)
+        assert [r["seq"] for r in tail] == [rec88["seq"], rec89["seq"]]
+        assert reloaded.acked_seg >= 1 and reloaded.acked_offset > 0

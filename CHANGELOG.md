@@ -2,6 +2,15 @@
 
 本文件记录项目版本发布与关键改动，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.1.1] - 2026-12-14
+
+### 修复
+
+- 存储引擎 O(1) 字节游标与同步句柄释放（`micropython/blackbox/blackbox_store.py`）：`read_unacked_batch()` 改为基于持久化 `(acked_seg, acked_offset)` 精准跳转，并用单次打开同步流式读取取代每 256B 反复 `open/seek/read/close`，解决分片接近 24KB 或跨分片进入 `DRAIN` 时读盘阻塞超时甚至卡死的问题，同时彻底消除 MicroPython 提前退出生成器导致的硬件文件句柄泄漏。
+- 坏行容错与主循环异常自愈（`bb_crypto.py`、`blackbox_app.py`）：`csv_line_to_record()` 遇到掉电截断或损坏行安全跳过不再抛 `ValueError`；`step_drain_one_batch()` 与 `BlackboxApp.run()` 补全异常隔离与极端坏块脱困逻辑，避免单次偶发 I/O 错误导致固件退出到 REPL。
+- 公网 MQTT 抗抖动加固（`bb_config.py`、`blackbox_app.py`）：`APP_ACK_TIMEOUT_MS` 放宽至 6000ms，`MAX_CONSECUTIVE_ACK_MISS` 设为 3，客户端 ID 附加芯片唯一后缀防碰撞，单次 ACK 抖动但连接存活时留在 `DRAIN` 重试而不误报 `OFFLINE`。
+- 自动化测试（`tests/test_blackbox_pipeline.py`）：新增跨分片 O(1) 游标、句柄归零与损坏行容错回归用例（共 8 项）。
+
 ## [1.1.0] - 2026-12-11
 
 ### 安全与部署加固

@@ -94,31 +94,34 @@ def _to_int_or_none(s):
 
 
 def csv_line_to_record(line):
-    """将单行 CSV 解析回标准记录字典。"""
+    """将单行 CSV 解析回标准记录字典；遇到掉电截断或损坏行返回 None 而非抛出异常。"""
     text = line.strip()
     if not text or text.startswith("dev,seq,"):
         return None
     parts = text.split(",")
     if len(parts) < 19:
         return None
-    return {
-        "dev": parts[0],
-        "seq": int(parts[1]),
-        "captured_at": int(parts[2]),
-        "captured_iso": parts[3],
-        "clock_synced": parts[4] in ("1", "true", "True"),
-        "state": parts[5],
-        "temp": _to_float_or_none(parts[6]),
-        "humi": _to_float_or_none(parts[7]),
-        "lux_v": _to_float_or_none(parts[8]),
-        "acc_g": _to_float_or_none(parts[9]),
-        "g_delta": _to_float_or_none(parts[10]),
-        "rsrp": _to_int_or_none(parts[11]),
-        "sinr": _to_float_or_none(parts[12]),
-        "csq": _to_int_or_none(parts[13]),
-        "lat": _to_float_or_none(parts[14]),
-        "lon": _to_float_or_none(parts[15]),
-        "fix": parts[16] or "NONE",
-        "prev_hash": parts[17],
-        "hash": parts[18],
-    }
+    try:
+        return {
+            "dev": parts[0],
+            "seq": int(parts[1]),
+            "captured_at": int(parts[2]),
+            "captured_iso": parts[3],
+            "clock_synced": parts[4] in ("1", "true", "True"),
+            "state": parts[5],
+            "temp": _to_float_or_none(parts[6]),
+            "humi": _to_float_or_none(parts[7]),
+            "lux_v": _to_float_or_none(parts[8]),
+            "acc_g": _to_float_or_none(parts[9]),
+            "g_delta": _to_float_or_none(parts[10]),
+            "rsrp": _to_int_or_none(parts[11]),
+            "sinr": _to_float_or_none(parts[12]),
+            "csq": _to_int_or_none(parts[13]),
+            "lat": _to_float_or_none(parts[14]),
+            "lon": _to_float_or_none(parts[15]),
+            "fix": parts[16] or "NONE",
+            "prev_hash": parts[17],
+            "hash": parts[18],
+        }
+    except Exception:
+        return None
